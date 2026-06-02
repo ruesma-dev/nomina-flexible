@@ -1,0 +1,46 @@
+# config/mapping.yaml
+# ----------------------------------------------------------------------------
+# Fuente UNICA de verdad del mapeo Retribucion Flexible.
+#
+# Antes esta informacion vivia duplicada en dos sitios del codigo:
+#   - read_ruesma_flexible.ReadRuesmaFlexibleStep._allowed_concepts
+#   - apply_flexible_values.ApplyFlexibleValuesStep.concept_to_colkey + headers
+# Cualquier cambio obligaba a tocar ambos y arriesgaba desincronizarlos.
+# Ahora ambos pasos leen de aqui (config.settings -> domain.mapping).
+#
+# IMPORTANTE (discrepancia README vs codigo de origen):
+#   El README original decia que el concepto "2.1.3." mapeaba a salud
+#   ("Imp. mes seg.salud por beneficiario"). El CODIGO de produccion, en
+#   cambio, OMITE 2.1.3 a proposito e incluye "1.8.0" (Especie Transporte).
+#   Este YAML reproduce EXACTAMENTE el comportamiento del codigo de
+#   produccion (los 4 conceptos de abajo). Si en realidad hay que tratar
+#   2.1.3, anade su entrada aqui y la columna destino correspondiente: no
+#   hay que tocar codigo.
+#
+# Claves:
+#   conceptos[<codigo>].colkey -> identificador interno de columna (libre).
+#   conceptos[<codigo>].header -> texto EXACTO de la cabecera en el Excel
+#                                 Secotnet (se localiza por nombre, no por
+#                                 posicion; se normaliza acentos/espacios).
+#   nif_header        -> cabecera de la columna DNI/NIF en Secotnet.
+#   record_type_col   -> indice (1-based) de la columna "Tipo de registro".
+#   record_type_value -> valor que marca una fila de trabajador (p.ej. "D").
+# ----------------------------------------------------------------------------
+
+conceptos:
+  "2.1.1":
+    colkey: restaurante
+    header: "R. Flexible T. Restaurante"
+  "2.1.2":
+    colkey: transporte
+    header: "R. Flexible T. Transporte"
+  "2.1.4":
+    colkey: guarderia
+    header: "R.Flexible Guarderia"
+  "1.8.0":
+    colkey: especie_transporte
+    header: "Retribución Especie Transporte"
+
+nif_header: "NIF"
+record_type_col: 1
+record_type_value: "D"

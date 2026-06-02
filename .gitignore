@@ -185,3 +185,8 @@ cython_debug/
 *.bc3
 *.png
 *.xlsx
+# Azure Functions local
+local.settings.json
+.python_packages/
+bin/
+obj/

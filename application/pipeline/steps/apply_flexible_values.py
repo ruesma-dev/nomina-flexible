@@ -10,6 +10,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 
 from application.pipeline.pipeline import PipelineContext
 from domain.errors import InvalidInputSchemaError
+from domain.mapping import FlexibleMapping
 
 
 def _norm_text(value: object) -> str:
@@ -21,42 +22,6 @@ def _norm_text(value: object) -> str:
     return s
 
 
-def _find_header_row(ws: Worksheet, max_scan_rows: int = 25) -> int:
-    for r in range(1, min(ws.max_row, max_scan_rows) + 1):
-        for c in range(1, min(ws.max_column, 80) + 1):
-            if ws.cell(row=r, column=c).value == "NIF":
-                return r
-    raise InvalidInputSchemaError("No se ha encontrado la fila cabecera (celda 'NIF').")
-
-
-def _find_col_by_header(ws: Worksheet, header_row: int, wanted_header: str) -> int:
-    wanted = _norm_text(wanted_header)
-    for c in range(1, ws.max_column + 1):
-        cell_val = ws.cell(row=header_row, column=c).value
-        if _norm_text(cell_val) == wanted:
-            return c
-    raise InvalidInputSchemaError(f"No se ha encontrado la columna requerida: '{wanted_header}'")
-
-
-def _find_required_columns(ws: Worksheet, header_row: int) -> Dict[str, int]:
-    """
-    Localiza columnas por nombre de cabecera (no por posición).
-    Se excluye expresamente la columna de salud/factor 2511.
-    """
-    required_headers = {
-        "nif": "NIF",
-        "guarderia": "R.Flexible Guarderia",
-        "restaurante": "R. Flexible T. Restaurante",
-        "transporte": "R. Flexible T. Transporte",
-        "especie_transporte": "Retribución Especie Transporte",
-    }
-
-    return {
-        key: _find_col_by_header(ws, header_row, header)
-        for key, header in required_headers.items()
-    }
-
-
 def _norm_concept_key(concept: str) -> str:
     s = concept.strip()
     while s.endswith("."):
@@ -66,17 +31,54 @@ def _norm_concept_key(concept: str) -> str:
 
 @dataclass(frozen=True)
 class ApplyFlexibleValuesStep:
+    """
+    Escribe en el Excel Secotnet los importes de retribucion flexible casando
+    por DNI sobre las filas de trabajador (Tipo 'D').
+
+    Toda la parametrizacion (que conceptos, a que columna por cabecera, cabecera
+    del NIF, columna y valor del tipo de registro) viene del mapping
+    (config/mapping.yaml). No hay listas hardcodeadas.
+    """
+
+    mapping: FlexibleMapping
     overwrite_existing: bool = True
 
-    # Canonical (sin punto final) -> key interna de columna
-    # Se omite expresamente 2.1.3 (salud / factor 2511).
-    concept_to_colkey = {
-        "2.1.4": "guarderia",
-        "2.1.1": "restaurante",
-        "2.1.2": "transporte",
-        "1.8.0": "especie_transporte",
-    }
+    # ------------------------------------------------------------------
+    # Localizacion de cabeceras (por nombre, no por posicion)
+    # ------------------------------------------------------------------
+    def _find_header_row(self, ws: Worksheet, max_scan_rows: int = 25) -> int:
+        nif = self.mapping.nif_header
+        for r in range(1, min(ws.max_row, max_scan_rows) + 1):
+            for c in range(1, min(ws.max_column, 80) + 1):
+                if ws.cell(row=r, column=c).value == nif:
+                    return r
+        raise InvalidInputSchemaError(
+            f"No se ha encontrado la fila cabecera (celda '{nif}')."
+        )
 
+    def _find_col_by_header(self, ws: Worksheet, header_row: int, wanted_header: str) -> int:
+        wanted = _norm_text(wanted_header)
+        for c in range(1, ws.max_column + 1):
+            cell_val = ws.cell(row=header_row, column=c).value
+            if _norm_text(cell_val) == wanted:
+                return c
+        raise InvalidInputSchemaError(
+            f"No se ha encontrado la columna requerida: '{wanted_header}'"
+        )
+
+    def _find_required_columns(self, ws: Worksheet, header_row: int) -> Dict[str, int]:
+        """
+        Localiza columnas por nombre de cabecera. La cabecera del NIF se
+        identifica con key interna 'nif'; el resto, por su colkey del mapping.
+        """
+        cols: Dict[str, int] = {
+            "nif": self._find_col_by_header(ws, header_row, self.mapping.nif_header),
+        }
+        for colkey, header in self.mapping.colkey_to_header.items():
+            cols[colkey] = self._find_col_by_header(ws, header_row, header)
+        return cols
+
+    # ------------------------------------------------------------------
     def execute(self, ctx: PipelineContext) -> PipelineContext:
         if ctx.workbook is None:
             raise InvalidInputSchemaError("Workbook no cargado.")
@@ -86,15 +88,18 @@ class ApplyFlexibleValuesStep:
 
         ws: Worksheet = ctx.workbook.active  # type: ignore[assignment]
 
-        header_row = _find_header_row(ws)
-        cols = _find_required_columns(ws, header_row)
+        header_row = self._find_header_row(ws)
+        cols = self._find_required_columns(ws, header_row)
+        concept_to_colkey = self.mapping.concept_to_colkey
+        rt_col = self.mapping.record_type_col
+        rt_val = self.mapping.record_type_value.strip().upper()
 
         summary_rows = []
 
         first_data_row = header_row + 1
         for r in range(first_data_row, ws.max_row + 1):
-            record_type = ws.cell(row=r, column=1).value
-            if str(record_type).strip().upper() != "D":
+            record_type = ws.cell(row=r, column=rt_col).value
+            if str(record_type).strip().upper() != rt_val:
                 continue
 
             dni = ws.cell(row=r, column=cols["nif"]).value
@@ -108,7 +113,7 @@ class ApplyFlexibleValuesStep:
 
             for concept_raw, amount in per_dni.items():
                 concept = _norm_concept_key(concept_raw)
-                colkey = self.concept_to_colkey.get(concept)
+                colkey = concept_to_colkey.get(concept)
                 if not colkey:
                     continue
 

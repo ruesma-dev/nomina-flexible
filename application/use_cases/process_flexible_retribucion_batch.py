@@ -1,4 +1,3 @@
-
 # application/use_cases/process_flexible_retribucion_batch.py
 from __future__ import annotations
 
@@ -46,13 +45,19 @@ class ProcessFlexibleRetribucionBatchUseCase:
     def execute(self, ruesma_xlsx: str, target_xlsx_paths: List[str]) -> BatchResult:
         self.settings.output_dir.mkdir(parents=True, exist_ok=True)
 
+        mapping = self.settings.mapping
         single = ProcessFlexibleRetribucionUseCase(settings=self.settings)
         items: List[BatchItemResult] = []
 
         for p_str in target_xlsx_paths:
             p = Path(p_str)
             try:
-                if not has_workers(p):
+                if not has_workers(
+                    p,
+                    nif_header=mapping.nif_header,
+                    record_type_col=mapping.record_type_col,
+                    record_type_value=mapping.record_type_value,
+                ):
                     items.append(
                         BatchItemResult(
                             input_xlsx=str(p),
