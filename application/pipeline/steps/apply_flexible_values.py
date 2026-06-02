@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from dataclasses import dataclass
-from typing import Dict, Tuple
+from typing import Dict
 
 from openpyxl.worksheet.worksheet import Worksheet
 
@@ -16,7 +16,7 @@ def _norm_text(value: object) -> str:
     s = "" if value is None else str(value)
     s = s.strip().lower()
     s = unicodedata.normalize("NFKD", s)
-    s = "".join(ch for ch in s if not unicodedata.combining(ch))  # quita tildes
+    s = "".join(ch for ch in s if not unicodedata.combining(ch))
     s = re.sub(r"\s+", " ", s)
     return s
 
@@ -41,24 +41,20 @@ def _find_col_by_header(ws: Worksheet, header_row: int, wanted_header: str) -> i
 def _find_required_columns(ws: Worksheet, header_row: int) -> Dict[str, int]:
     """
     Localiza columnas por nombre de cabecera (no por posición).
+    Se excluye expresamente la columna de salud/factor 2511.
     """
     required_headers = {
         "nif": "NIF",
         "guarderia": "R.Flexible Guarderia",
         "restaurante": "R. Flexible T. Restaurante",
         "transporte": "R. Flexible T. Transporte",
-        "especie_transporte": "Retribución Especie Transporte",  # NUEVO
-        "salud": "Imp. mes seg.salud por beneficiario",
+        "especie_transporte": "Retribución Especie Transporte",
     }
 
-    cols: Dict[str, int] = {}
-    cols["nif"] = _find_col_by_header(ws, header_row, required_headers["nif"])
-    cols["guarderia"] = _find_col_by_header(ws, header_row, required_headers["guarderia"])
-    cols["restaurante"] = _find_col_by_header(ws, header_row, required_headers["restaurante"])
-    cols["transporte"] = _find_col_by_header(ws, header_row, required_headers["transporte"])
-    cols["especie_transporte"] = _find_col_by_header(ws, header_row, required_headers["especie_transporte"])
-    cols["salud"] = _find_col_by_header(ws, header_row, required_headers["salud"])
-    return cols
+    return {
+        key: _find_col_by_header(ws, header_row, header)
+        for key, header in required_headers.items()
+    }
 
 
 def _norm_concept_key(concept: str) -> str:
@@ -73,12 +69,12 @@ class ApplyFlexibleValuesStep:
     overwrite_existing: bool = True
 
     # Canonical (sin punto final) -> key interna de columna
+    # Se omite expresamente 2.1.3 (salud / factor 2511).
     concept_to_colkey = {
         "2.1.4": "guarderia",
         "2.1.1": "restaurante",
         "2.1.2": "transporte",
-        "2.1.3": "salud",
-        "1.8.0": "especie_transporte",  # NUEVO
+        "1.8.0": "especie_transporte",
     }
 
     def execute(self, ctx: PipelineContext) -> PipelineContext:
@@ -110,7 +106,6 @@ class ApplyFlexibleValuesStep:
             if not per_dni:
                 continue
 
-            # Por cada concepto aplicable encontrado para ese DNI:
             for concept_raw, amount in per_dni.items():
                 concept = _norm_concept_key(concept_raw)
                 colkey = self.concept_to_colkey.get(concept)
@@ -120,7 +115,11 @@ class ApplyFlexibleValuesStep:
                 col_idx = cols[colkey]
                 current_val = ws.cell(row=r, column=col_idx).value
 
-                if (current_val is not None and str(current_val).strip() != "") and not self.overwrite_existing:
+                if (
+                    current_val is not None
+                    and str(current_val).strip() != ""
+                    and not self.overwrite_existing
+                ):
                     continue
 
                 ws.cell(row=r, column=col_idx).value = float(amount)
