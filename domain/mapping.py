@@ -42,6 +42,7 @@ class FlexibleMapping:
     nif_header: str = "NIF"
     record_type_col: int = 1
     record_type_value: str = "D"
+    name_header: str = ""
 
     # ------------------------------------------------------------------
     # Vistas derivadas (lo que consumen los pasos del pipeline)
@@ -101,4 +102,5 @@ class FlexibleMapping:
             nif_header=str(raw.get("nif_header", "NIF")).strip() or "NIF",
             record_type_col=int(raw.get("record_type_col", 1)),
             record_type_value=str(raw.get("record_type_value", "D")).strip() or "D",
+            name_header=str(raw.get("name_header", "")).strip(),
         )

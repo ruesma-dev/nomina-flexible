@@ -78,6 +78,21 @@ class ApplyFlexibleValuesStep:
             cols[colkey] = self._find_col_by_header(ws, header_row, header)
         return cols
 
+    def _find_name_col(self, ws: Worksheet, header_row: int) -> int | None:
+        """
+        Localiza (opcional) la columna del nombre del trabajador por su cabecera
+        (mapping.name_header). Devuelve None si no esta configurada o no existe;
+        en ese caso el resumen mostrara el trabajador en blanco, sin romper.
+        """
+        header = (self.mapping.name_header or "").strip()
+        if not header:
+            return None
+        wanted = _norm_text(header)
+        for c in range(1, ws.max_column + 1):
+            if _norm_text(ws.cell(row=header_row, column=c).value) == wanted:
+                return c
+        return None
+
     # ------------------------------------------------------------------
     def execute(self, ctx: PipelineContext) -> PipelineContext:
         if ctx.workbook is None:
@@ -90,6 +105,7 @@ class ApplyFlexibleValuesStep:
 
         header_row = self._find_header_row(ws)
         cols = self._find_required_columns(ws, header_row)
+        name_col = self._find_name_col(ws, header_row)
         concept_to_colkey = self.mapping.concept_to_colkey
         rt_col = self.mapping.record_type_col
         rt_val = self.mapping.record_type_value.strip().upper()
@@ -111,6 +127,11 @@ class ApplyFlexibleValuesStep:
             if not per_dni:
                 continue
 
+            trabajador = ""
+            if name_col is not None:
+                nv = ws.cell(row=r, column=name_col).value
+                trabajador = "" if nv is None else str(nv).strip()
+
             for concept_raw, amount in per_dni.items():
                 concept = _norm_concept_key(concept_raw)
                 colkey = concept_to_colkey.get(concept)
@@ -131,7 +152,7 @@ class ApplyFlexibleValuesStep:
 
                 summary_rows.append(
                     {
-                        "target_file": ctx.secotnet_xlsx,
+                        "trabajador": trabajador,
                         "row": r,
                         "dni": dni_norm,
                         "concepto": concept,

@@ -44,3 +44,9 @@ conceptos:
 nif_header: "NIF"
 record_type_col: 1
 record_type_value: "D"
+
+# Columna del Cegid con el nombre del trabajador (una sola celda, formato
+# "APELLIDOS, NOMBRE"). Se usa para el resumen, en lugar del nombre de fichero.
+# Si se deja vacio o la columna no existe en el Cegid, el resumen mostrara el
+# trabajador en blanco (no rompe el proceso).
+name_header: "TRABAJADOR"

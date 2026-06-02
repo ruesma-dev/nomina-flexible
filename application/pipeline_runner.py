@@ -15,7 +15,6 @@ A diferencia de `main.py` (CLI por carpetas), este runner:
 """
 from __future__ import annotations
 
-import csv
 import io
 import logging
 import shutil
@@ -24,6 +23,9 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Dict, Iterable, Iterator, List
+
+from openpyxl import Workbook
+from openpyxl.utils import get_column_letter
 
 from application.pipeline.steps.read_ruesma_flexible import read_ruesma_mapping
 from application.use_cases.process_flexible_retribucion import (
@@ -249,25 +251,35 @@ class PipelineRunner:
                 )
                 rows = ctx.summary_rows or []
                 for row in rows:
-                    row = dict(row)
-                    row["target_file"] = display
-                    summary_rows.append(row)
+                    summary_rows.append(dict(row))
 
-                out_name = ""
-                if ctx.output_xlsx:
-                    out_path = Path(ctx.output_xlsx)
-                    if out_path.exists():
-                        out_name = out_path.name
-                        generated[f"rellenos/{out_name}"] = out_path.read_bytes()
-
-                processed += 1
-                per_file.append({
-                    "fichero": display,
-                    "estado": "procesado",
-                    "filas_aplicadas": len(rows),
-                    "salida": out_name,
-                })
-                log.info("[OK] %s -> %s (%s filas)", display, out_name, len(rows))
+                if len(rows) > 0:
+                    # Solo los ficheros con filas aplicadas generan un Excel de salida.
+                    out_name = ""
+                    if ctx.output_xlsx:
+                        out_path = Path(ctx.output_xlsx)
+                        if out_path.exists():
+                            out_name = out_path.name
+                            generated[f"rellenos/{out_name}"] = out_path.read_bytes()
+                    processed += 1
+                    per_file.append({
+                        "fichero": display,
+                        "estado": "procesado",
+                        "filas_aplicadas": len(rows),
+                        "salida": out_name,
+                    })
+                    log.info("[OK] %s -> %s (%s filas)", display, out_name, len(rows))
+                else:
+                    # Tiene trabajadores pero ninguno casa con el Ruesma: no se
+                    # genera salida (no hay nada que volcar).
+                    skipped += 1
+                    per_file.append({
+                        "fichero": display,
+                        "estado": "sin coincidencias (no se genera salida)",
+                        "filas_aplicadas": 0,
+                        "salida": "",
+                    })
+                    log.info("[SKIP] %s (sin coincidencias)", display)
 
             except FlexibleRetribucionError as ex:
                 errored += 1
@@ -289,7 +301,7 @@ class PipelineRunner:
                 log.exception("[ERROR] %s", display)
 
         if base.export_summary_csv and summary_rows:
-            generated["resumen_retribucion_flexible.csv"] = self._summary_csv_bytes(summary_rows)
+            generated["resumen_retribucion_flexible.xlsx"] = self._summary_xlsx_bytes(summary_rows)
 
         stats: Dict[str, Any] = {
             "empresas_ruesma": len(workspace.ruesma_paths),
@@ -310,13 +322,19 @@ class PipelineRunner:
         )
 
     @staticmethod
-    def _summary_csv_bytes(rows: List[Dict[str, Any]]) -> bytes:
+    def _summary_xlsx_bytes(rows: List[Dict[str, Any]]) -> bytes:
         if not rows:
             return b""
-        fieldnames = ["target_file", "row", "dni", "concepto", "importe", "columna"]
-        buf = io.StringIO()
-        writer = csv.DictWriter(buf, fieldnames=fieldnames, extrasaction="ignore")
-        writer.writeheader()
+        headers = ["trabajador", "row", "dni", "concepto", "importe", "columna"]
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Resumen"
+        ws.append(headers)
         for r in rows:
-            writer.writerow(r)
-        return buf.getvalue().encode("utf-8-sig")
+            ws.append([r.get(h) for h in headers])
+        # Anchos de columna comodos
+        for idx, h in enumerate(headers, start=1):
+            ws.column_dimensions[get_column_letter(idx)].width = max(12, len(h) + 2)
+        bio = io.BytesIO()
+        wb.save(bio)
+        return bio.getvalue()
